@@ -223,7 +223,7 @@ function renameTrack(t){
   if(queue[cur]===t){$('#title').textContent=n;$('#lyq').value=clean(n);if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n,artist:'マイ盤'})}
   render();
 }
-function trackMenu(t){sheet(t.name,[{label:'次に再生',fn:()=>playNext(t)},{label:'プレイリストに追加',fn:()=>addToPl(t)},{label:'曲名を変更',fn:()=>renameTrack(t)},{label:'この曲を削除',fn:()=>delTrack(t)}])}
+function trackMenu(t){sheet(t.name,[{label:'次に再生',fn:()=>playNext(t)},{label:'プレイリストに追加',fn:()=>addToPl(t)},{label:'曲名を変更',fn:()=>renameTrack(t)},{label:'タグを確認',fn:()=>tagInfo(t)},{label:'この曲を削除',fn:()=>delTrack(t)}])}
 function plMenu(p){sheet(p.name,[
   {label:'名前を変更',fn:()=>{const n=(prompt('新しい名前',p.name)||'').trim();if(n){p.name=n;savePl();render()}}},
   {label:'プレイリストを削除',fn:()=>{if(confirm('「'+p.name+'」を削除しますか?曲は消えません。')){pls=pls.filter(x=>x!==p);savePl();view='pls';edit=false;render()}}}]);
@@ -462,7 +462,7 @@ async function searchLy(q,t,auto){
 a.addEventListener('timeupdate',syncLy);
 a.addEventListener('loadedmetadata',async()=>{
   const t=queue[cur];if(!t)return;
-  if(!t.tag||t.tag.v!==3)t.tag=await readTags(t.blob);
+  if(!t.tag||t.tag.v!==4)t.tag=await readTags(t.blob);
   if(queue[cur]!==t)return;
   setCover(t);
   if(applyTag(t)){persist(t);$('#title').textContent=t.name;$('#sub').textContent=(t.artist?t.artist+'  ':'')+'('+(cur+1)+' / '+queue.length+')';render()}
@@ -492,32 +492,47 @@ function decText(d,enc){
   return txt.split('\0').map(x=>x.trim()).filter(Boolean)[0]||'';
 }
 async function readTags(blob){
-  const out={v:3};
+  const out={v:4,kind:'なし'};
   try{
     const h=new Uint8Array(await blob.slice(0,10).arrayBuffer());
-    if(h[4]===102&&h[5]===116&&h[6]===121&&h[7]===112)return await readMp4(blob);
-    if(h[0]!==73||h[1]!==68||h[2]!==51)return out;
-    const ver=h[3];const sz=(h[6]<<21)|(h[7]<<14)|(h[8]<<7)|h[9];
-    const b=new Uint8Array(await blob.slice(0,Math.min(10+sz,8e6)).arrayBuffer());
-    let p=10;const end=b.length;
-    while(p+10<=end){
-      const id=String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]);
-      if(!/^[A-Z0-9]{4}$/.test(id))break;
-      const fs=ver===4?((b[p+4]<<21)|(b[p+5]<<14)|(b[p+6]<<7)|b[p+7]):((b[p+4]<<24)|(b[p+5]<<16)|(b[p+6]<<8)|b[p+7]);
-      if(fs<=0||p+10+fs>b.length)break;
-      const fe=p+10+fs;
-      if(id==='TIT2'||id==='TPE1'){
-        out[id==='TIT2'?'title':'artist']=decText(b.subarray(p+11,fe),b[p+10]);
-      }else if(id==='APIC'&&!out.pic){
-        const enc=b[p+10];let c=p+11;
-        while(c<fe&&b[c]!==0)c++;
-        const mime=String.fromCharCode(...b.subarray(p+11,c));
-        c+=2;
-        if(enc===1||enc===2){while(c+1<fe&&!(b[c]===0&&b[c+1]===0))c+=2;c+=2}
-        else{while(c<fe&&b[c]!==0)c++;c++}
-        if(c<fe)out.pic=new Blob([b.slice(c,fe)],{type:/^image\//.test(mime)?mime:'image/jpeg'});
+    if(h[4]===102&&h[5]===116&&h[6]===121&&h[7]===112){const r=await readMp4(blob);r.v=4;r.kind='MP4/M4A';return r}
+    if(h[0]===73&&h[1]===68&&h[2]===51){
+      const ver=h[3];const sz=(h[6]<<21)|(h[7]<<14)|(h[8]<<7)|h[9];
+      const b=new Uint8Array(await blob.slice(0,Math.min(10+sz,8e6)).arrayBuffer());
+      out.kind='ID3v2.'+ver;
+      let p=10;
+      if(ver>=3&&(h[5]&0x40)){const es=ver===4?((b[10]<<21)|(b[11]<<14)|(b[12]<<7)|b[13]):(((b[10]<<24)|(b[11]<<16)|(b[12]<<8)|b[13])+4);p=10+es}
+      const hl=ver===2?6:10,il=ver===2?3:4;
+      while(p+hl<=b.length){
+        const id=String.fromCharCode(...b.subarray(p,p+il));
+        if(!/^[A-Z0-9]{3,4}$/.test(id))break;
+        let fs;
+        if(ver===2)fs=(b[p+3]<<16)|(b[p+4]<<8)|b[p+5];
+        else if(ver===4)fs=(b[p+4]<<21)|(b[p+5]<<14)|(b[p+6]<<7)|b[p+7];
+        else fs=(b[p+4]<<24)|(b[p+5]<<16)|(b[p+6]<<8)|b[p+7];
+        const fe=p+hl+fs;
+        if(fs<=0||fe>b.length)break;
+        const body=b.subarray(p+hl,fe);
+        if(id==='TIT2'||id==='TT2')out.title=decText(body.subarray(1),body[0]);
+        else if(id==='TPE1'||id==='TP1')out.artist=decText(body.subarray(1),body[0]);
+        else if(id==='APIC'&&!out.pic){
+          const enc=body[0];let c=1;
+          while(c<body.length&&body[c]!==0)c++;
+          const mime=String.fromCharCode(...body.subarray(1,c));
+          c+=2;
+          if(enc===1||enc===2){while(c+1<body.length&&!(body[c]===0&&body[c+1]===0))c+=2;c+=2}
+          else{while(c<body.length&&body[c]!==0)c++;c++}
+          if(c<body.length)out.pic=new Blob([body.slice(c)],{type:/^image\//.test(mime)?mime:'image/jpeg'});
+        }
+        p=fe;
       }
-      p=fe;
+    }
+    if(!out.title&&blob.size>128){
+      const t=new Uint8Array(await blob.slice(blob.size-128,blob.size).arrayBuffer());
+      if(t[0]===84&&t[1]===65&&t[2]===71){
+        const ti=decText(t.subarray(3,33),0),ar=decText(t.subarray(33,63),0);
+        if(ti){out.title=ti;if(ar&&!out.artist)out.artist=ar;out.kind=(out.kind==='なし'?'':out.kind+'+')+'ID3v1'}
+      }
     }
   }catch(e){}
   return out;
@@ -772,13 +787,19 @@ $('#bkout').onclick=exportBak;
 $('#bkin').onclick=()=>$('#bkf').click();
 $('#bkf').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importBak(f)};
 /* ---- ファイルの情報から曲名・アーティスト名を自動入力 ---- */
+const okTxt=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!/[\u0000-\u001f\ufffd]/.test(x);
 function applyTag(t){
   const g=t.tag;if(!g||t.tagged)return false;
   t.tagged=true;
-  const ok=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!/[\u0000-\u001f\ufffd]/.test(x);
+  const ok=okTxt;
   if(!t.renamed&&ok(g.title))t.name=g.title;
   if(ok(g.artist))t.artist=g.artist;
   return true;
+}
+async function tagInfo(t){
+  if(!t.tag||t.tag.v!==4)t.tag=await readTags(t.blob);
+  const g=t.tag,n=()=>{};
+  sheet('タグの確認',[{label:'ファイル名: '+(t.blob.name||'?'),fn:n},{label:'形式: '+(g.kind||'なし'),fn:n},{label:'曲名: '+(g.title||'(なし)'),fn:n},{label:'アーティスト: '+(g.artist||'(なし)'),fn:n},{label:'ジャケット画像: '+(g.pic?'あり':'なし'),fn:n}]);
 }
 async function tagNew(t){t.tag=await readTags(t.blob);if(applyTag(t)){persist(t);render()}}
 async function tagAll(){
@@ -786,7 +807,8 @@ async function tagAll(){
   for(const t of todo){
     say('名前を読み取り中 '+(++n)+' / '+todo.length);
     const before=t.name+'|'+(t.artist||'');
-    if(!t.tag||t.tag.v!==3)t.tag=await readTags(t.blob);
+    if(!t.tag||t.tag.v!==4)t.tag=await readTags(t.blob);
+    if(!(t.tag&&(okTxt(t.tag.title)||okTxt(t.tag.artist))))continue;
     t.name=(t.blob.name||t.name).replace(/\.[^.]+$/,'');delete t.artist;t.tagged=false;
     if(applyTag(t)&&t.name+'|'+(t.artist||'')!==before){persist(t);ch++}
   }
@@ -826,7 +848,7 @@ function parseMoov(b,out){
   }
 }
 async function readMp4(blob){
-  const out={v:3};
+  const out={v:4};
   try{
     let off=0;
     while(off<blob.size){
