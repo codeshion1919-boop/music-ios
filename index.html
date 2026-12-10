@@ -171,13 +171,13 @@ async function addFiles(files){
     const t={name:f.name.replace(/\.[^.]+$/,''),blob:f};
     t.id=Date.now()+n;
     if(db){try{store('readwrite').add(t)}catch(e){}}
-    tracks.push(t);n++;
+    tracks.push(t);n++;tagNew(t);
   }
   say(n?n+'曲を追加しました':'音楽ファイルが見つかりませんでした');
   saveOrder();render();
 }
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let queue=[],view='lib',edit=false,sq='',nextUp=[],pls=LS.get('pl',[]);
+let queue=[],view='lib',edit=false,sq='',nextUp=[],hist=[],bag=[],pls=LS.get('pl',[]);
 const savePl=()=>LS.set('pl',pls);
 function saveOrder(){LS.set('order',tracks.map(t=>t.id))}
 function applyOrder(){const o=LS.get('order',[]);tracks.sort((x,y)=>{const i=o.indexOf(x.id),j=o.indexOf(y.id);return (i<0?1e9:i)-(j<0?1e9:j)})}
@@ -191,7 +191,9 @@ function rows(list,o){
   const ul=ce('ul');
   list.forEach((t,i)=>{
     const li=ce('li',queue[cur]===t?'on':'');
-    li.append(mk('t',t.name,()=>o.play(i)));
+    const tb=mk('t',o.label?o.label(t,i):t.name,()=>o.play(i));
+    if(t.artist&&!o.label){const sm=ce('span');sm.textContent=t.artist;sm.style.cssText='display:block;font-size:12px;font-weight:400;color:var(--sub)';tb.append(sm)}
+    li.append(tb);
     if(edit&&!o.noEdit){const hd=mk('m hd','≡',()=>{},'ドラッグで移動');if(o.reorder)dragInit(hd,li,ul,i,o);li.append(hd,mk('m','▲',()=>o.move(i,-1),'上へ'),mk('m','▼',()=>o.move(i,1),'下へ'),mk('x','×',()=>o.del(i),'外す'))}
     else li.append(mk(t.fav?'m fav':'m',t.fav?'♥':'♡',()=>toggleFav(t),'お気に入り'),mk('m','⋯',()=>o.menu(i),'メニュー'));
     ul.append(li);
@@ -235,12 +237,12 @@ function pickSongs(p){
   b.append(mk('si c','完了',()=>{p.ids=[...p.ids.filter(x=>sel.has(x)),...tracks.map(t=>t.id).filter(x=>sel.has(x)&&!p.ids.includes(x))];savePl();closeSheet();render()}));
   $('#sheet').hidden=false;
 }
-function playFrom(list,i){if(!list.length)return;queue=list.slice();play(i)}
+function playFrom(list,i){if(!list.length)return;queue=list.slice();hist=[];bag=[];play(i)}
 function render(){
   const pane=$('#pane');pane.innerHTML='';
   $('#tLib').setAttribute('aria-pressed',view==='lib');$('#tPl').setAttribute('aria-pressed',view!=='lib'&&view!=='q');$('#tQ').setAttribute('aria-pressed',view==='q');
   if(view==='lib'){
-    pane.append(head('すべての曲 ('+tracks.length+')',[mk('mini','歌詞を一括取得',()=>bulkLy(tracks)),mk('mini','自動で並べ替え',()=>sortMenu(tracks,saveOrder)),mk('mini',edit?'完了':'手で並べ替え',()=>{edit=!edit;render()})]));
+    pane.append(head('すべての曲 ('+tracks.length+')',[mk('mini','名前を自動入力',tagAll),mk('mini','歌詞を一括取得',()=>bulkLy(tracks)),mk('mini','自動で並べ替え',()=>sortMenu(tracks,saveOrder)),mk('mini',edit?'完了':'手で並べ替え',()=>{edit=!edit;render()})]));
     if(!tracks.length){pane.append(empty('「曲を追加」から音楽ファイルを選ぶと、ここに並びます。'));return}
     const si=ce('input');si.type='search';si.placeholder='曲名で探す';si.value=sq;si.setAttribute('aria-label','曲を探す');
     si.style.cssText='width:100%;font:inherit;font-size:14px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);margin-bottom:10px;min-height:40px';
@@ -248,7 +250,7 @@ function render(){
     const draw=()=>{
       lb.innerHTML='';
       const nq=sq.normalize('NFKC').toLowerCase();
-      const fl=nq?tracks.filter(t=>t.name.normalize('NFKC').toLowerCase().includes(nq)):tracks;
+      const fl=nq?tracks.filter(t=>(t.name+' '+(t.artist||'')).normalize('NFKC').toLowerCase().includes(nq)):tracks;
       if(!fl.length){lb.append(empty('見つかりません'));return}
       lb.append(rows(fl,{noEdit:!!nq,play:i=>playFrom(fl,i),move:(i,d)=>{mv(tracks,i,d);saveOrder();render()},reorder:(i,to)=>{mvTo(tracks,i,to);saveOrder();render()},del:i=>delTrack(fl[i]),menu:i=>trackMenu(fl[i])}));
     };
@@ -258,7 +260,7 @@ function render(){
     pane.append(head('プレイリスト ('+pls.length+')',[mk('mini','＋ 作成',()=>{const p=newPl();if(p){view=p.id;edit=false;render()}})]));
     const ul=ce('ul');
     const fv=ce('li');fv.append(mk('t','♥ お気に入り  '+tracks.filter(t=>t.fav).length+'曲',()=>{view='fav';edit=false;render()}));ul.append(fv);
-    [['recent','最近聴いた曲',tracks.filter(t=>t.last).length],['top','よく聴く曲',tracks.filter(t=>t.plays).length]].forEach(([v,n,c])=>{const li=ce('li');li.append(mk('t',n+'  '+c+'曲',()=>{view=v;edit=false;render()}));ul.append(li)});
+    [['recent','最近聴いた曲',tracks.filter(t=>t.last).length],['top','再生回数ランキング',tracks.length]].forEach(([v,n,c])=>{const li=ce('li');li.append(mk('t',n+'  '+c+'曲',()=>{view=v;edit=false;render()}));ul.append(li)});
     pls.forEach(p=>{const li=ce('li');li.append(mk('t',p.name+'  '+p.ids.length+'曲',()=>{view=p.id;edit=false;render()}));ul.append(li)});
     pane.append(ul);
     if(!pls.length)pane.append(empty('「＋ 作成」でプレイリストを作り、好きな曲を入れましょう。'));
@@ -286,7 +288,7 @@ function render(){
   if(view==='fav'||view==='recent'||view==='top'){
     const M={fav:['♥ お気に入り',tracks.filter(t=>t.fav),'曲の右の ♡ を押すと、ここに集まります。'],
       recent:['最近聴いた曲',tracks.filter(t=>t.last).sort((x,y)=>y.last-x.last).slice(0,50),'曲を15秒以上聴くと、ここに出ます。'],
-      top:['よく聴く曲',tracks.filter(t=>t.plays).sort((x,y)=>y.plays-x.plays).slice(0,50),'曲を何度か聴くと、ここに出ます。']}[view];
+      top:['再生回数ランキング',tracks.slice().sort((x,y)=>(y.plays||0)-(x.plays||0)||(y.last||0)-(x.last||0)||x.name.localeCompare(y.name,'ja')),'曲を追加すると、ここに並びます。']}[view];
     const list=M[1];
     pane.append(mk('mini back','‹ プレイリスト一覧',()=>{view='pls';render()}));
     pane.append(head(M[0]+' ('+list.length+'曲)',[]));
@@ -296,7 +298,7 @@ function render(){
       mk('chip add','▶ 再生',()=>{shuffle=false;$('#shuf').setAttribute('aria-pressed',false);playFrom(list,0)}),
       mk('chip','シャッフル再生',()=>{shuffle=true;$('#shuf').setAttribute('aria-pressed',true);playFrom(list,Math.floor(Math.random()*list.length))}));
     pane.append(act);
-    pane.append(rows(list,{noEdit:true,play:i=>playFrom(list,i),menu:i=>trackMenu(list[i])}));
+    pane.append(rows(list,{noEdit:true,label:view==='top'?(t,i)=>(i+1)+'位  '+t.name+'  ('+(t.plays||0)+'回)':null,play:i=>playFrom(list,i),menu:i=>trackMenu(list[i])}));
     return;
   }
   const p=pls.find(x=>x.id===view);
@@ -325,14 +327,20 @@ async function play(i){
   if(url)URL.revokeObjectURL(url);
   url=URL.createObjectURL(t.blob);a.defaultPlaybackRate=rate;a.src=url;a.playbackRate=rate;
   try{await a.play()}catch(e){say('再生できませんでした。もう一度タップしてください')}
-  $('#title').textContent=t.name;$('#sub').textContent=(i+1)+' / '+queue.length;
+  $('#title').textContent=t.name;$('#sub').textContent=(t.artist?t.artist+'  ':'')+'('+(i+1)+' / '+queue.length+')';
   if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:'マイ盤'})}
   render();
 }
 function nextIndex(dir){
-  if(dir>0&&nextUp.length){const t=nextUp.shift();queue.splice(cur+1,0,t);return cur+1}
+  if(dir>0&&nextUp.length){const t=nextUp.shift();queue.splice(cur+1,0,t);if(cur>=0)hist.push(cur);return cur+1}
   const n=queue.length;if(!n)return -1;
-  if(shuffle&&n>1){let j;do{j=Math.floor(Math.random()*n)}while(j===cur);return j}
+  if(shuffle&&n>1){
+    if(dir<0){while(hist.length){const j=hist.pop();if(j<n&&j!==cur)return j}}
+    else if(cur>=0){hist.push(cur);if(hist.length>200)hist.shift()}
+    bag=bag.filter(j=>j<n&&j!==cur);
+    if(!bag.length)bag=[...queue.keys()].filter(j=>j!==cur);
+    return bag.splice(Math.floor(Math.random()*bag.length),1)[0];
+  }
   return (cur+dir+n)%n;
 }
 function toggle(){if(cur<0){playFrom(tracks,0);return}a.paused?a.play().catch(()=>{}):a.pause()}
@@ -372,7 +380,7 @@ a.addEventListener('error',()=>{if(!a.src)return;const t=queue[cur];const m=t&&/
 
 $('#seek').addEventListener('input',e=>{if(a.duration)a.currentTime=a.duration*e.target.value/1000});
 $('#play').onclick=toggle;$('#disc').onclick=toggle;
-$('#prev').onclick=()=>{if(a.currentTime>3){a.currentTime=0}else play(nextIndex(-1))};
+$('#prev').onclick=()=>{if(!shuffle&&a.currentTime>3){a.currentTime=0}else play(nextIndex(-1))};
 $('#next').onclick=()=>play(nextIndex(1));
 $('#shuf').onclick=e=>{shuffle=!shuffle;e.currentTarget.setAttribute('aria-pressed',shuffle)};
 $('#rep').onclick=e=>{rep=(rep+1)%3;e.currentTarget.textContent='リピート: '+REP[rep];e.currentTarget.setAttribute('aria-pressed',rep>0)};
@@ -457,6 +465,7 @@ a.addEventListener('loadedmetadata',async()=>{
   if(!t.tag||t.tag.v!==2)t.tag=await readTags(t.blob);
   if(queue[cur]!==t)return;
   setCover(t);
+  if(applyTag(t)){persist(t);$('#title').textContent=t.name;$('#sub').textContent=(t.artist?t.artist+'  ':'')+'('+(cur+1)+' / '+queue.length+')';render()}
   const qs=queries(t);$('#lyq').value=qs[0]||clean(t.name);
   if(t.lrc)applyLy(t,t.lrc,false);
   else if(t.nolyrics)$('#lysay').textContent='この曲は歌詞なしにしてあります。「歌詞を検索」で探せます';
@@ -708,7 +717,7 @@ $('#sleep').onclick=sleepMenu;
 async function exportBak(){
   if(!tracks.length&&!pls.length){say('書き出すものがありません');return}
   say('書き出しの準備中…');
-  const meta={v:1,tracks:tracks.map(t=>({id:t.id,name:t.name,fname:fname(t),type:t.blob.type||'audio/mpeg',size:t.blob.size,lrc:t.lrc||'',renamed:!!t.renamed,fav:!!t.fav,nolyrics:!!t.nolyrics,lyoff:t.lyoff||0,plays:t.plays||0,last:t.last||0})),pls};
+  const meta={v:1,tracks:tracks.map(t=>({id:t.id,name:t.name,fname:fname(t),type:t.blob.type||'audio/mpeg',size:t.blob.size,lrc:t.lrc||'',renamed:!!t.renamed,fav:!!t.fav,nolyrics:!!t.nolyrics,artist:t.artist||'',lyoff:t.lyoff||0,plays:t.plays||0,last:t.last||0})),pls};
   const enc=new TextEncoder();const hdr=enc.encode(JSON.stringify(meta));
   const len=new Uint8Array(4);new DataView(len.buffer).setUint32(0,hdr.length);
   const blob=new Blob([enc.encode('HMP1'),len,hdr,...tracks.map(t=>t.blob)],{type:'application/octet-stream'});
@@ -733,7 +742,7 @@ async function importBak(file){
       if(dup){map[m.id]=dup.id;skip++;continue}
       let id=Date.now()+n;while(tracks.some(x=>x.id===id))id++;
       const t={id,name:m.name,blob:new File([part],m.fname,{type:m.type})};
-      if(m.lrc)t.lrc=m.lrc;if(m.renamed)t.renamed=true;if(m.fav)t.fav=true;if(m.nolyrics)t.nolyrics=true;if(m.lyoff)t.lyoff=m.lyoff;if(m.plays)t.plays=m.plays;if(m.last)t.last=m.last;
+      if(m.lrc)t.lrc=m.lrc;if(m.renamed)t.renamed=true;if(m.fav)t.fav=true;if(m.nolyrics)t.nolyrics=true;if(m.artist)t.artist=m.artist;t.tagged=true;if(m.lyoff)t.lyoff=m.lyoff;if(m.plays)t.plays=m.plays;if(m.last)t.last=m.last;
       if(db){try{store('readwrite').add(t)}catch(e){}}
       tracks.push(t);map[m.id]=id;n++;
     }
@@ -750,6 +759,27 @@ async function importBak(file){
 $('#bkout').onclick=exportBak;
 $('#bkin').onclick=()=>$('#bkf').click();
 $('#bkf').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importBak(f)};
+/* ---- ファイルの情報から曲名・アーティスト名を自動入力 ---- */
+function applyTag(t){
+  const g=t.tag;if(!g||t.tagged)return false;
+  t.tagged=true;
+  const ok=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!x.includes('\ufffd');
+  if(!t.renamed&&ok(g.title))t.name=g.title;
+  if(ok(g.artist))t.artist=g.artist;
+  return true;
+}
+async function tagNew(t){t.tag=await readTags(t.blob);if(applyTag(t)){persist(t);render()}}
+async function tagAll(){
+  const todo=tracks.filter(t=>!t.renamed);let n=0,ch=0;
+  for(const t of todo){
+    say('名前を読み取り中 '+(++n)+' / '+todo.length);
+    const before=t.name+'|'+(t.artist||'');
+    if(!t.tag||t.tag.v!==2)t.tag=await readTags(t.blob);
+    t.tagged=false;
+    if(applyTag(t)&&t.name+'|'+(t.artist||'')!==before){persist(t);ch++}
+  }
+  say(ch+'曲の曲名・アーティスト名を、ファイルの情報から入れました');render();
+}
 /* ---- 追加機能2 ---- */
 const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 if(IOS)$('#addd').style.display='none';
@@ -801,7 +831,7 @@ async function readMp4(blob){
 /* 再生回数 とABリピート */
 a.addEventListener('timeupdate',()=>{
   const t=queue[cur];
-  if(t&&!counted&&a.currentTime>15){counted=true;t.plays=(t.plays||0)+1;t.last=Date.now();persist(t)}
+  if(t&&!counted&&a.currentTime>15){counted=true;t.plays=(t.plays||0)+1;t.last=Date.now();persist(t);if(view==='top')render()}
   if(abB!=null&&a.currentTime>=abB)a.currentTime=abA;
 });
 function abLabel(){$('#ab').textContent=abB!=null?'AB: '+fmt(abA)+'〜'+fmt(abB):abA!=null?'A: '+fmt(abA)+'(Bを決める)':'ABリピート'}
