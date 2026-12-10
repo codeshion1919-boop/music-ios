@@ -788,12 +788,14 @@ $('#bkin').onclick=()=>$('#bkf').click();
 $('#bkf').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importBak(f)};
 /* ---- ファイルの情報から曲名・アーティスト名を自動入力 ---- */
 const okTxt=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!/[\u0000-\u001f\ufffd]/.test(x);
+const junkT=x=>{x=x.normalize('NFKC').trim();return /^(トラック|track|audio ?track|音声|無題|untitled|不明)[\s_\-]*\d*$/i.test(x)||/^\d+$/.test(x)};
+const junkA=x=>/^(unknown( artist)?|不明(な)?(アーティスト)?|<unknown>|various artists?)$/i.test(x.normalize('NFKC').trim());
 function applyTag(t){
   const g=t.tag;if(!g||t.tagged)return false;
   t.tagged=true;
   const ok=okTxt;
-  if(!t.renamed&&ok(g.title))t.name=g.title;
-  if(ok(g.artist))t.artist=g.artist;
+  if(!t.renamed&&ok(g.title)&&!junkT(g.title))t.name=g.title;
+  if(ok(g.artist)&&!junkA(g.artist))t.artist=g.artist;
   return true;
 }
 async function tagInfo(t){
@@ -808,7 +810,6 @@ async function tagAll(){
     say('名前を読み取り中 '+(++n)+' / '+todo.length);
     const before=t.name+'|'+(t.artist||'');
     if(!t.tag||t.tag.v!==4)t.tag=await readTags(t.blob);
-    if(!(t.tag&&(okTxt(t.tag.title)||okTxt(t.tag.artist))))continue;
     t.name=(t.blob.name||t.name).replace(/\.[^.]+$/,'');delete t.artist;t.tagged=false;
     if(applyTag(t)&&t.name+'|'+(t.artist||'')!==before){persist(t);ch++}
   }
