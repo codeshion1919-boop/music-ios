@@ -462,7 +462,7 @@ async function searchLy(q,t,auto){
 a.addEventListener('timeupdate',syncLy);
 a.addEventListener('loadedmetadata',async()=>{
   const t=queue[cur];if(!t)return;
-  if(!t.tag||t.tag.v!==2)t.tag=await readTags(t.blob);
+  if(!t.tag||t.tag.v!==3)t.tag=await readTags(t.blob);
   if(queue[cur]!==t)return;
   setCover(t);
   if(applyTag(t)){persist(t);$('#title').textContent=t.name;$('#sub').textContent=(t.artist?t.artist+'  ':'')+'('+(cur+1)+' / '+queue.length+')';render()}
@@ -477,8 +477,22 @@ $('#lrcbtn').onclick=()=>{if(cur<0){$('#lysay').textContent='先に曲を再生�
 $('#lrcfile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f&&cur>=0)applyLy(queue[cur],await f.text(),true)};
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+function decText(d,enc){
+  let txt;
+  if(enc===1)txt=new TextDecoder(d[0]===0xFE&&d[1]===0xFF?'utf-16be':'utf-16le').decode(d);
+  else if(enc===2)txt=new TextDecoder('utf-16be').decode(d);
+  else{
+    let hi=false;for(const x of d)if(x>=0x80){hi=true;break}
+    if(!hi||enc===3)txt=new TextDecoder('utf-8').decode(d);
+    else{
+      try{txt=new TextDecoder('utf-8',{fatal:true}).decode(d)}
+      catch(_){try{txt=new TextDecoder('shift_jis',{fatal:true}).decode(d)}catch(__){txt=new TextDecoder('windows-1252').decode(d)}}
+    }
+  }
+  return txt.split('\0').map(x=>x.trim()).filter(Boolean)[0]||'';
+}
 async function readTags(blob){
-  const out={v:2};
+  const out={v:3};
   try{
     const h=new Uint8Array(await blob.slice(0,10).arrayBuffer());
     if(h[4]===102&&h[5]===116&&h[6]===121&&h[7]===112)return await readMp4(blob);
@@ -493,9 +507,7 @@ async function readTags(blob){
       if(fs<=0||p+10+fs>b.length)break;
       const fe=p+10+fs;
       if(id==='TIT2'||id==='TPE1'){
-        const enc=b[p+10],d=b.subarray(p+11,fe);
-        const lab=enc===1?(d[0]===0xFE&&d[1]===0xFF?'utf-16be':'utf-16le'):enc===2?'utf-16be':enc===3?'utf-8':'iso-8859-1';
-        out[id==='TIT2'?'title':'artist']=new TextDecoder(lab).decode(d).replace(/\0/g,'').trim();
+        out[id==='TIT2'?'title':'artist']=decText(b.subarray(p+11,fe),b[p+10]);
       }else if(id==='APIC'&&!out.pic){
         const enc=b[p+10];let c=p+11;
         while(c<fe&&b[c]!==0)c++;
@@ -763,7 +775,7 @@ $('#bkf').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importBa
 function applyTag(t){
   const g=t.tag;if(!g||t.tagged)return false;
   t.tagged=true;
-  const ok=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!x.includes('\ufffd');
+  const ok=x=>x&&!/[\u0080-\u00ff]{2,}/.test(x)&&!/[\u0000-\u001f\ufffd]/.test(x);
   if(!t.renamed&&ok(g.title))t.name=g.title;
   if(ok(g.artist))t.artist=g.artist;
   return true;
@@ -774,8 +786,8 @@ async function tagAll(){
   for(const t of todo){
     say('名前を読み取り中 '+(++n)+' / '+todo.length);
     const before=t.name+'|'+(t.artist||'');
-    if(!t.tag||t.tag.v!==2)t.tag=await readTags(t.blob);
-    t.tagged=false;
+    if(!t.tag||t.tag.v!==3)t.tag=await readTags(t.blob);
+    t.name=(t.blob.name||t.name).replace(/\.[^.]+$/,'');delete t.artist;t.tagged=false;
     if(applyTag(t)&&t.name+'|'+(t.artist||'')!==before){persist(t);ch++}
   }
   say(ch+'曲の曲名・アーティスト名を、ファイルの情報から入れました');render();
@@ -814,7 +826,7 @@ function parseMoov(b,out){
   }
 }
 async function readMp4(blob){
-  const out={v:2};
+  const out={v:3};
   try{
     let off=0;
     while(off<blob.size){
